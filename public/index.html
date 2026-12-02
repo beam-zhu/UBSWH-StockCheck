@@ -831,6 +831,26 @@ let manualSkuSpecial=false;
 const date=v=>new Date(v).toLocaleString(uiLanguage==='en'?'en-NZ':'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 function unlock(){try{if(!audio)audio=new AudioContext();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch{}}
 function errorTone(){if(!sound)return;unlock();try{for(let i=0;i<2;i++){const o=audio.createOscillator(),g=audio.createGain();o.connect(g);g.connect(audio.destination);o.frequency.value=560;g.gain.value=.15;o.start(audio.currentTime+i*.23);o.stop(audio.currentTime+i*.23+.14);}}catch{}}
+// Distinct three-pulse alert for factory/non-SKU barcodes. Keep gain below clipping.
+let invalidAlarmNodes=[];
+function invalidBarcodeTone(){
+ if(!sound)return;
+ unlock();
+ try{
+  for(const node of invalidAlarmNodes){try{node.stop();}catch{}}
+  invalidAlarmNodes=[];
+  const start=audio.currentTime;
+  for(const [i,hz]of [2400,1800,2400].entries()){
+   const o=audio.createOscillator(),g=audio.createGain(),t=start+i*.28;
+   o.type='square';o.frequency.setValueAtTime(hz,t);
+   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.35,t+.008);
+   g.gain.setValueAtTime(.35,t+.19);g.gain.linearRampToValueAtTime(0,t+.21);
+   o.connect(g);g.connect(audio.destination);
+   o.onended=()=>{o.disconnect();g.disconnect();};
+   o.start(t);o.stop(t+.22);invalidAlarmNodes.push(o);
+  }
+ }catch{}
+}
 function notice(txt,bad=false){if(pending){$('pending-error').textContent=txt;$('pending-error').hidden=false;}else{$('notice-text').textContent=txt;$('notice').className='message '+(bad?'error':'success');$('notice').hidden=false;$('notice').setAttribute('role',bad?'alert':'status');}if(bad)errorTone();}
 function hideNotice(){$('notice').hidden=true;$('pending-error').hidden=true;}
 function persist(s){try{localStorage.setItem(storageKey,JSON.stringify(s));session=s;rememberCompletedLocation(s);return true;}catch{notice('保存失败，本次操作未确认。请导出报告并检查设备存储空间。',true);return false;}}
@@ -887,7 +907,7 @@ function needsSwitchConfirmation(){
 }
 function openPending(sku,kind){clearTimeout(scanTimer);pending={sku,kind};count=kind==='edit'?session.scanned[sku]:'';$('accepted').checked=kind==='edit'&&!(sku in session.expected);hideNotice();$('pending-modal').hidden=false;$('confirm-heading').textContent=kind==='edit'?'重新清点数量':isReplacementSku(sku)?'录入 Replacement 数量':'是这件商品吗？';$('pending-eyebrow').textContent=kind==='edit'?'RECOUNT':'CONFIRM ITEM';$('pending-sku').textContent=sku;$('pending-sku').classList.toggle('replacement-sku',isReplacementSku(sku));$('pending-label').textContent=session.labels[sku]||'未找到对应的完整 SKU';$('pending-location').textContent='⌖ '+session.location;$('unexpected').hidden=sku in session.expected;$('count').value=count;$('confirm').disabled=!count;$('barcode').blur();document.body.style.overflow='hidden';render();}
 function cancelPending(){pending=null;clearTimeout(scanTimer);$('pending-modal').hidden=true;document.body.style.overflow=helpOpen?'hidden':'';hideNotice();$('barcode').value='';render();focusScanner();}
-function showInvalid(raw){clearTimeout(scanTimer);invalidOpen=true;$('invalid-value').textContent='刚才读到：'+(raw.length>64?raw.slice(0,64)+'…':raw);$('retry-barcode').value='';$('invalid-modal').hidden=false;document.body.style.overflow='hidden';errorTone();focusScanner();}
+function showInvalid(raw){clearTimeout(scanTimer);invalidOpen=true;$('invalid-value').textContent='刚才读到：'+(raw.length>64?raw.slice(0,64)+'…':raw);$('retry-barcode').value='';$('invalid-modal').hidden=false;document.body.style.overflow='hidden';invalidBarcodeTone();focusScanner();}
 function closeInvalid(){invalidOpen=false;clearTimeout(scanTimer);$('invalid-modal').hidden=true;$('retry-barcode').value='';document.body.style.overflow=helpOpen||pending?'hidden':'';focusScanner();}
 function scan(source){clearTimeout(scanTimer);if(!session||pending||helpOpen||profileOpen||cin7Open||storageError)return;const field=source&&source.tagName==='INPUT'?source:$('barcode'),raw=field.value.trim();if(!raw)return;field.value='';unlock();$('scan-receipt').hidden=false;$('scan-receipt').textContent='收到条码：'+raw+' · '+new Date().toLocaleTimeString();try{const next=recordItem(session,raw),sku=raw.trim();if(persist(next)){if(invalidOpen)closeInvalid();render();const outside=!(sku in session.expected),over=!outside&&units(next.scanned[sku])>units(session.expected[sku]);notice('已保存 '+sku+' · +1 件 · 当前累计 '+next.scanned[sku]+' 件'+(outside?'（不在当前库位应有清单中，已记为多出）':over?'（已超过基准数量）':''),outside||over);focusScanner();}}catch(e){if(!/^[0-9]{4,5}$/.test(raw))showInvalid(raw);else{notice(e.message,true);focusScanner();}}}
 
